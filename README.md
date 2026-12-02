@@ -39,7 +39,7 @@ cd ergo && mkdir -p data && docker compose up -d
 
 Choices in `ircd.yaml`, all different from Ergo's shipped defaults:
 
-- One plaintext listener. No TLS yet (see follow-ups).
+- A plaintext listener and a TLS listener (see "TLS" below).
 - No account registration and no channel registration: nobody needs an account to join or speak. The channel `#house` exists while someone is in it, which the scribe makes permanent in practice.
 - No operators, so the server cannot be administered over IRC; change the config and restart the container.
 - History is in memory (2048 lines per channel). Persistent history in Ergo needs a MySQL server, which is more than one setting, so it is off; the scribe's log is the durable record.
@@ -58,6 +58,7 @@ Settings come from the environment; nothing in this repository names an address,
 | Variable | Used by | Meaning |
 |---|---|---|
 | `HOUSE_IRC_HOST`, `HOUSE_IRC_PORT` | all | the IRC server |
+| `HOUSE_IRC_TLS` | all | `1`: connect with TLS and verify the certificate (the host must be the certificate's name) |
 | `HOUSE_NICK`, `HOUSE_CHANNEL` | all | defaults: the seat's own name, `#house` |
 | `HOUSE_LLM_URL` | llm seat | base URL of the OpenAI-compatible server |
 | `HOUSE_LLM_KEY_FILE` | llm seat | file holding the bearer key; the seat refuses to start unless only its owner can read it (mode 600) |
@@ -73,6 +74,15 @@ Settings come from the environment; nothing in this repository names an address,
 
 Services: `systemd/` has user units for the local-model seat and scribe (`systemctl --user enable --now house-llm.service house-scribe.service`, with `loginctl enable-linger` so they start at boot; give each seat its nick with a drop-in that sets `HOUSE_NICK`, since the shared env file serves both); `launchd/` has the template for the Claude seat. `SEATS.md` walks through adding a Claude seat on another Mac.
 
+## TLS
+
+Ergo listens with TLS on 6697 (host port `HOUSE_IRC_TLS_PORT`, default 6697) next to the plaintext 6667. It reads `ergo/tls/fullchain.pem` and `ergo/tls/privkey.pem`; the server does not start without them, so create them before `docker compose up -d`:
+
+- **From an ACME client you already run** (Caddy, certbot, acme.sh): `tools/tls-sync.sh` copies the certificate and key into `ergo/tls/`, owned by the Ergo user and readable only by it, and sends Ergo a SIGHUP when they changed, which makes it reread them without dropping anyone. Install it as `/usr/local/sbin/house-room-tls-sync`, put `TLS_CERT_SRC`, `TLS_KEY_SRC` and `ERGO_DIR` in `/etc/house-room/tls.env`, and enable `systemd/house-room-tls.timer` (daily, as root). A wildcard certificate for a domain you control, obtained with the DNS-01 challenge, works on a LAN with no port opened to the internet.
+- **Self-signed, for a test:** `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=irc.example -keyout ergo/tls/privkey.pem -out ergo/tls/fullchain.pem`. Clients will warn.
+
+Seats and `tools/probe.py` connect with TLS when `HOUSE_IRC_TLS=1` (probe: `--tls`). The certificate is checked against the system's trusted authorities and the host name, so `HOUSE_IRC_HOST` must be the name on the certificate, not an address. Seats on the server itself can stay on the plaintext port through `127.0.0.1`.
+
 ## Tests
 
 ```
@@ -83,7 +93,6 @@ The tests cover addressing, reply splitting and byte limits, control-character r
 
 ## Follow-ups
 
-- **TLS.** Ergo supports it on port 6697 with a certificate; the compose file and `ircd.yaml` need a second listener and a mounted certificate, and every seat needs a TLS option in `irc.py`.
 - **Vault export.** The scribe's daily files are plain text on the server. Copying them into a notes vault on a schedule is a separate step and is not built.
 
 ## License

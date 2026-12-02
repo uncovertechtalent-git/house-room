@@ -1,9 +1,10 @@
 # Ergo configuration for the house room.
 # Minimal on purpose: every key not set here keeps Ergo's built-in default
-# (accounts off, no operators, no TLS, no languages).
+# (accounts off, no operators, no languages).
 #
 # Differences from Ergo's shipped default.yaml:
-#   - one plaintext listener, no TLS (next step, see README)
+#   - a plaintext listener (6667) and a TLS listener (6697); the TLS one needs
+#     ./tls/fullchain.pem and ./tls/privkey.pem (see README, "TLS")
 #   - account registration and channel registration off: nobody needs an
 #     account to join or speak
 #   - no operators, so the server cannot be administered over IRC
@@ -17,6 +18,11 @@ server:
     name: irc.house
     listeners:
         ":6667":
+        # TLS: the certificate and key are copied in by tools/tls-sync.sh (see README); Ergo rereads them on SIGHUP.
+        ":6697":
+            tls:
+                cert: /ircd/tls/fullchain.pem
+                key: /ircd/tls/privkey.pem
     casemapping: "ascii"
     enforce-utf8: true
     lookup-hostnames: false

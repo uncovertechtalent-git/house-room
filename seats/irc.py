@@ -5,8 +5,10 @@ it connects, registers, joins, reads, and on any failure reconnects with
 backoff. The handler is called from the reading thread, so it must return
 quickly; slow work (a model call) belongs on its own thread.
 """
+import os
 import random
 import socket
+import ssl
 import threading
 import time
 
@@ -32,8 +34,10 @@ def parse(line):
 
 
 class Client:
-    def __init__(self, host, port, nick, channel, realname="house-room seat", log=print):
+    def __init__(self, host, port, nick, channel, realname="house-room seat", log=print, tls=None):
         self.host, self.port, self.nick, self.channel = host, port, nick, channel
+        # TLS when HOUSE_IRC_TLS=1 (or tls=True): verified against the system CAs and the host name.
+        self.tls = os.environ.get("HOUSE_IRC_TLS", "") == "1" if tls is None else tls
         self.realname, self.log = realname, log
         self.sock = None
         self.lock = threading.Lock()
@@ -68,10 +72,12 @@ class Client:
 
     def _session(self, handler):
         sock = socket.create_connection((self.host, self.port), timeout=15)
+        if self.tls:
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
         sock.settimeout(30)
         with self.lock:
             self.sock = sock
-        self.log(f"connected to {self.host}:{self.port} as {self.nick}")
+        self.log(f"connected to {self.host}:{self.port}{' (TLS)' if self.tls else ''} as {self.nick}")
         self.send("CAP REQ :message-tags")
         self.send(f"NICK {self.nick}")
         self.send(f"USER {self.nick} 0 * :{self.realname}")

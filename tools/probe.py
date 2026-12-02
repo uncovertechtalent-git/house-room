@@ -30,9 +30,15 @@ def main():
     p.add_argument("--wait", type=float, default=10.0, help="seconds to listen after the last line")
     p.add_argument("--history", type=int, default=0, help="ask for this many history lines at the end")
     p.add_argument("--bot", action="store_true", help="set user mode +B (marks the probe as a bot)")
+    p.add_argument("--tls", action="store_true", default=os.environ.get("HOUSE_IRC_TLS") == "1",
+                   help="connect with TLS, verifying the certificate against the host name")
     a = p.parse_args()
 
     s = socket.create_connection((a.host, a.port), timeout=10)
+    if a.tls:
+        import ssl
+        s = ssl.create_default_context().wrap_socket(s, server_hostname=a.host)
+        print(f"TLS {s.version()}, certificate for {dict(x[0] for x in s.getpeercert()['subject'])['commonName']}")
     s.settimeout(0.5)
     buf = b""
 

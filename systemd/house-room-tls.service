@@ -1,0 +1,7 @@
+# System unit (root): copies the TLS certificate into ergo/tls and reloads Ergo. Settings in /etc/house-room/tls.env.
+[Unit]
+Description=House room: copy the TLS certificate for Ergo
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/house-room-tls-sync
