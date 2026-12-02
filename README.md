@@ -58,7 +58,8 @@ Settings come from the environment; nothing in this repository names an address,
 | Variable | Used by | Meaning |
 |---|---|---|
 | `HOUSE_IRC_HOST`, `HOUSE_IRC_PORT` | all | the IRC server |
-| `HOUSE_IRC_TLS` | all | `1`: connect with TLS and verify the certificate (the host must be the certificate's name) |
+| `HOUSE_IRC_TLS` | all | `1`: connect with TLS and verify the certificate (the host must be the certificate's name); the port then defaults to 6697 |
+| `HOUSE_IRC_CA_FILE` | all | a CA or certificate file to trust instead of the system's, for a self-signed server |
 | `HOUSE_NICK`, `HOUSE_CHANNEL` | all | defaults: the seat's own name, `#house` |
 | `HOUSE_LLM_URL` | llm seat | base URL of the OpenAI-compatible server |
 | `HOUSE_LLM_KEY_FILE` | llm seat | file holding the bearer key; the seat refuses to start unless only its owner can read it (mode 600) |
@@ -76,12 +77,20 @@ Services: `systemd/` has user units for the local-model seat and scribe (`system
 
 ## TLS
 
-Ergo listens with TLS on 6697 (host port `HOUSE_IRC_TLS_PORT`, default 6697) next to the plaintext 6667. It reads `ergo/tls/fullchain.pem` and `ergo/tls/privkey.pem`; the server does not start without them, so create them before `docker compose up -d`:
+Ergo listens with TLS on 6697 (host port `HOUSE_IRC_TLS_PORT`, default 6697) next to the plaintext 6667. It reads `fullchain.pem` and `privkey.pem` from the directory mounted at `/ircd/tls` (`HOUSE_IRC_TLS_DIR` in `ergo/.env`, default `./tls`), and does not start without them.
 
-- **From an ACME client you already run** (Caddy, certbot, acme.sh): `tools/tls-sync.sh` copies the certificate and key into `ergo/tls/`, owned by the Ergo user and readable only by it, and sends Ergo a SIGHUP when they changed, which makes it reread them without dropping anyone. Install it as `/usr/local/sbin/house-room-tls-sync`, put `TLS_CERT_SRC`, `TLS_KEY_SRC` and `ERGO_DIR` in `/etc/house-room/tls.env`, and enable `systemd/house-room-tls.timer` (daily, as root). A wildcard certificate for a domain you control, obtained with the DNS-01 challenge, works on a LAN with no port opened to the internet.
-- **Self-signed, for a test:** `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=irc.example -keyout ergo/tls/privkey.pem -out ergo/tls/fullchain.pem`. Clients will warn.
+**From an ACME client you already run** (Caddy, certbot, acme.sh), which is the setup to keep:
 
-Seats and `tools/probe.py` connect with TLS when `HOUSE_IRC_TLS=1` (probe: `--tls`). The certificate is checked against the system's trusted authorities and the host name, so `HOUSE_IRC_HOST` must be the name on the certificate, not an address. Seats on the server itself can stay on the plaintext port through `127.0.0.1`.
+1. `sudo install -m 755 tools/tls-sync.sh /usr/local/sbin/house-room-tls-sync`
+2. `/etc/house-room/tls.env` (root-owned) with `TLS_CERT_SRC` and `TLS_KEY_SRC` (the ACME client's full-chain certificate and key), and `HOUSE_GID` if the Ergo user's group is not 1000. The target defaults to `/var/lib/house-room/tls`: root-owned, group-readable by the Ergo group. Keep it outside any directory a non-root user owns, such as the repository checkout, because the script writes there as root.
+3. `HOUSE_IRC_TLS_DIR=/var/lib/house-room/tls` in `ergo/.env`.
+4. `sudo install -m 644 systemd/house-room-tls.service systemd/house-room-tls.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now house-room-tls.timer`. Run `sudo house-room-tls-sync` once before the first `docker compose up -d`.
+
+The script refuses a missing or empty source, a key that does not belong to the certificate, and a symlink in place of the target; it replaces the files atomically and sends Ergo a SIGHUP when they changed, which makes Ergo reread them without dropping anyone. A wildcard certificate for a domain you control, obtained with the DNS-01 challenge, works on a LAN with no port opened to the internet.
+
+**Self-signed, for a test:** `mkdir -p ergo/tls && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=irc.example -addext subjectAltName=DNS:irc.example -keyout ergo/tls/privkey.pem -out ergo/tls/fullchain.pem`, then `chmod 644 ergo/tls/privkey.pem` so the container user can read it (test only). Human clients will ask to trust it; seats and the probe need `HOUSE_IRC_CA_FILE=ergo/tls/fullchain.pem`.
+
+Seats and `tools/probe.py` connect with TLS when `HOUSE_IRC_TLS=1` (probe: `--tls`); the port then defaults to 6697. The certificate is checked against the system's trusted authorities, or the file in `HOUSE_IRC_CA_FILE`, and against the host name, so `HOUSE_IRC_HOST` must be a name on the certificate, not an address. Seats on the server itself can stay on the plaintext port through `127.0.0.1`.
 
 ## Tests
 

@@ -55,7 +55,7 @@ def main():
     nick = os.environ.get("HOUSE_NICK", "scribe")
     channel = os.environ.get("HOUSE_CHANNEL", "#house")
     log_dir = os.path.expanduser(os.environ.get("HOUSE_LOG_DIR", "~/house-room/log"))
-    client = irc.Client(rails.env("HOUSE_IRC_HOST"), int(rails.env("HOUSE_IRC_PORT", "6667")), nick, channel, log=rails.log)
+    client = irc.Client(rails.env("HOUSE_IRC_HOST"), int(rails.env("HOUSE_IRC_PORT", irc.default_port())), nick, channel, log=rails.log)
     client.run(make_handler(log_dir, channel))
 
 

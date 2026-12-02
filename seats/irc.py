@@ -6,6 +6,7 @@ backoff. The handler is called from the reading thread, so it must return
 quickly; slow work (a model call) belongs on its own thread.
 """
 import os
+import queue
 import random
 import socket
 import ssl
@@ -33,21 +34,38 @@ def parse(line):
     return tags, nick, command, params
 
 
+def default_port():
+    """6697 when HOUSE_IRC_TLS=1, else 6667; HOUSE_IRC_PORT overrides either."""
+    return "6697" if os.environ.get("HOUSE_IRC_TLS", "") == "1" else "6667"
+
+
 class Client:
     def __init__(self, host, port, nick, channel, realname="house-room seat", log=print, tls=None):
         self.host, self.port, self.nick, self.channel = host, port, nick, channel
-        # TLS when HOUSE_IRC_TLS=1 (or tls=True): verified against the system CAs and the host name.
+        # TLS when HOUSE_IRC_TLS=1 (or tls=True): verified against the system CAs (or HOUSE_IRC_CA_FILE) and
+        # the host name.
         self.tls = os.environ.get("HOUSE_IRC_TLS", "") == "1" if tls is None else tls
+        # Lines to send. Only the reading thread touches the socket, so a TLS connection is never used from two
+        # threads at once; other threads only queue.
+        self.outq = queue.Queue()
         self.realname, self.log = realname, log
         self.sock = None
         self.lock = threading.Lock()
 
     def send(self, line):
-        """Send one raw line; CR, LF and NUL can never be smuggled in."""
+        """Queue one raw line; CR, LF and NUL can never be smuggled in. Dropped while not connected."""
         clean = line.replace("\r", " ").replace("\n", " ").replace("\0", " ")
         with self.lock:
             if self.sock:
-                self.sock.sendall(clean.encode("utf-8", "replace")[:510] + b"\r\n")
+                self.outq.put(clean.encode("utf-8", "replace")[:510] + b"\r\n")
+
+    def _flush(self, sock):
+        """Write queued lines; called only from the reading thread."""
+        while True:
+            try:
+                sock.sendall(self.outq.get_nowait())
+            except queue.Empty:
+                return
 
     def say(self, text, target=None):
         self.send(f"PRIVMSG {target or self.channel} :{text}")
@@ -73,9 +91,11 @@ class Client:
     def _session(self, handler):
         sock = socket.create_connection((self.host, self.port), timeout=15)
         if self.tls:
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
-        sock.settimeout(30)
+            ctx = ssl.create_default_context(cafile=os.environ.get("HOUSE_IRC_CA_FILE") or None)
+            sock = ctx.wrap_socket(sock, server_hostname=self.host)
+        sock.settimeout(1)  # short, so queued lines go out within a second
         with self.lock:
+            self.outq = queue.Queue()  # nothing from an earlier connection
             self.sock = sock
         self.log(f"connected to {self.host}:{self.port}{' (TLS)' if self.tls else ''} as {self.nick}")
         self.send("CAP REQ :message-tags")
@@ -83,6 +103,7 @@ class Client:
         self.send(f"USER {self.nick} 0 * :{self.realname}")
         buf, last_rx, last_ping = b"", time.time(), time.time()
         while True:
+            self._flush(sock)
             try:
                 data = sock.recv(4096)
                 if not data:
@@ -98,6 +119,7 @@ class Client:
             *lines, buf = buf.split(b"\r\n")
             for raw in lines:
                 self._dispatch(raw.decode("utf-8", "replace"), handler)
+            self._flush(sock)
 
     def _dispatch(self, line, handler):
         tags, nick, command, params = parse(line)

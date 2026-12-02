@@ -1,24 +1,34 @@
 #!/bin/bash
-# Copy a certificate and key from wherever an ACME client keeps them into ergo/tls/, readable by the Ergo user only,
-# and make Ergo reread them (SIGHUP) when they changed. Run as root (ACME clients keep keys root-only), e.g. from the
-# systemd timer in systemd/house-room-tls.timer. Settings, from the environment or /etc/house-room/tls.env:
+# Copy a certificate and key from wherever an ACME client keeps them into a root-owned directory that Ergo mounts
+# read-only, and make Ergo reread them (SIGHUP) when they changed. Run as root (ACME clients keep keys root-only),
+# e.g. from systemd/house-room-tls.timer. Settings, from the environment or /etc/house-room/tls.env:
 #   TLS_CERT_SRC, TLS_KEY_SRC   source files (PEM; the certificate file must hold the full chain)
-#   ERGO_DIR                    the directory with docker-compose.yml (target is $ERGO_DIR/tls)
-#   HOUSE_UID, HOUSE_GID        owner of the copies (the Ergo container user), default 1000:1000
+#   TLS_DIR                     target directory, default /var/lib/house-room/tls; mount it into Ergo with
+#                               HOUSE_IRC_TLS_DIR in ergo/.env. It must not sit inside a directory a non-root user
+#                               owns (such as a repository checkout): root writes here.
+#   HOUSE_GID                   group of the Ergo container user, default 1000 (gets read access to the key)
 #   ERGO_CONTAINER              container to signal, default house-room-ergo-1
+# Exits non-zero, and changes nothing, when a source is missing or the key does not belong to the certificate.
 set -euo pipefail
 [ -f /etc/house-room/tls.env ] && . /etc/house-room/tls.env
-: "${TLS_CERT_SRC:?}" "${TLS_KEY_SRC:?}" "${ERGO_DIR:?}"
-T=$ERGO_DIR/tls; mkdir -p "$T"; chmod 750 "$T"; chown "${HOUSE_UID:-1000}:${HOUSE_GID:-1000}" "$T"
-changed=0
-for pair in "$TLS_CERT_SRC:fullchain.pem:644" "$TLS_KEY_SRC:privkey.pem:600"; do
-  src=${pair%%:*}; rest=${pair#*:}; dst=$T/${rest%%:*}; mode=${rest#*:}
-  if ! cmp -s "$src" "$dst"; then
-    install -m "$mode" -o "${HOUSE_UID:-1000}" -g "${HOUSE_GID:-1000}" "$src" "$dst.new" && mv "$dst.new" "$dst"; changed=1
-  fi
-done
-if [ $changed = 1 ]; then
-  docker kill -s HUP "${ERGO_CONTAINER:-house-room-ergo-1}" >/dev/null 2>&1 && echo "certificate updated, Ergo reloaded" || echo "certificate updated; Ergo not running"
+: "${TLS_CERT_SRC:?}" "${TLS_KEY_SRC:?}"
+T=${TLS_DIR:-/var/lib/house-room/tls}; G=${HOUSE_GID:-1000}
+for f in "$TLS_CERT_SRC" "$TLS_KEY_SRC"; do [ -s "$f" ] || { echo "missing or empty: $f" >&2; exit 1; }; done
+# The key must belong to the certificate, or Ergo would fail on reload and on its next start.
+[ "$(openssl x509 -in "$TLS_CERT_SRC" -noout -pubkey)" = "$(openssl pkey -in "$TLS_KEY_SRC" -pubout)" ] \
+  || { echo "key does not match certificate" >&2; exit 1; }
+# Root-owned target: refuse a symlink in its place, create it with fixed owner and mode.
+[ -L "$T" ] && { echo "$T is a symlink; refusing" >&2; exit 1; }
+install -d -m 750 -o root -g "$G" "$T"
+if cmp -s "$TLS_CERT_SRC" "$T/fullchain.pem" && cmp -s "$TLS_KEY_SRC" "$T/privkey.pem"; then
+  echo "certificate unchanged"; exit 0
+fi
+install -m 644 -o root -g "$G" "$TLS_CERT_SRC" "$T/fullchain.pem.new"
+install -m 640 -o root -g "$G" "$TLS_KEY_SRC" "$T/privkey.pem.new"
+mv -T "$T/fullchain.pem.new" "$T/fullchain.pem"
+mv -T "$T/privkey.pem.new" "$T/privkey.pem"
+if docker kill -s HUP "${ERGO_CONTAINER:-house-room-ergo-1}" >/dev/null 2>&1; then
+  echo "certificate updated, Ergo reloaded"
 else
-  echo "certificate unchanged"
+  echo "certificate updated; Ergo not running"
 fi

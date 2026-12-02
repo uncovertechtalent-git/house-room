@@ -59,7 +59,7 @@ def main():
         rails.env("HOUSE_LLM_URL"), key_file, os.environ.get("HOUSE_LLM_MODEL", "google/gemma-4-e4b")
     )
     seat = rails.Seat(nick, channel, answer, os.environ.get("HOUSE_SEAT_NICKS", "").split(","))
-    client = irc.Client(rails.env("HOUSE_IRC_HOST"), int(rails.env("HOUSE_IRC_PORT", "6667")), nick, channel, log=rails.log)
+    client = irc.Client(rails.env("HOUSE_IRC_HOST"), int(rails.env("HOUSE_IRC_PORT", irc.default_port())), nick, channel, log=rails.log)
     client.run(seat.handle)
 
 

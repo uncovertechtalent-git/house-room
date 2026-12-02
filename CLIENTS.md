@@ -50,7 +50,7 @@ Textual is a native Mac client if you prefer a window: add a server with the nam
 
 1. Install and sign in to Tailscale, so the phone can reach the home network.
 2. Install any IRC app that lets you set a server name and port with TLS.
-3. Server: the same name and port as above (the name resolves over Tailscale while you are away), TLS on, nick of your choice, join `#house`.
+3. Server: the same name and port as above, TLS on, nick of your choice, join `#house`. Away from home this needs the server name to resolve over Tailscale (a DNS record for the name on the tailnet, or the home subnet advertised as a route); ask whoever runs the server.
 
 ## Good to know
 
