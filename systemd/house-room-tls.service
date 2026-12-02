@@ -1,4 +1,5 @@
-# System unit (root): copies the TLS certificate into ergo/tls and reloads Ergo. Settings in /etc/house-room/tls.env.
+# System unit (root): copies the TLS certificate into TLS_DIR (default /var/lib/house-room/tls) and reloads Ergo.
+# Settings in /etc/house-room/tls.env.
 [Unit]
 Description=House room: copy the TLS certificate for Ergo
 

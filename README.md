@@ -82,11 +82,11 @@ Ergo listens with TLS on 6697 (host port `HOUSE_IRC_TLS_PORT`, default 6697) nex
 **From an ACME client you already run** (Caddy, certbot, acme.sh), which is the setup to keep:
 
 1. `sudo install -m 755 tools/tls-sync.sh /usr/local/sbin/house-room-tls-sync`
-2. `/etc/house-room/tls.env` (root-owned) with `TLS_CERT_SRC` and `TLS_KEY_SRC` (the ACME client's full-chain certificate and key), and `HOUSE_GID` if the Ergo user's group is not 1000. The target defaults to `/var/lib/house-room/tls`: root-owned, group-readable by the Ergo group. Keep it outside any directory a non-root user owns, such as the repository checkout, because the script writes there as root.
+2. `/etc/house-room/tls.env` (root-owned) with `TLS_CERT_SRC` and `TLS_KEY_SRC` (the ACME client's full-chain certificate and key), and `HOUSE_GID` if the Ergo user's group is not 1000 (it must equal `HOUSE_GID` in `ergo/.env`). The target defaults to `/var/lib/house-room/tls`: root-owned, group-readable by the Ergo group. Keep it outside any directory a non-root user owns, such as the repository checkout, because the script writes there as root.
 3. `HOUSE_IRC_TLS_DIR=/var/lib/house-room/tls` in `ergo/.env`.
 4. `sudo install -m 644 systemd/house-room-tls.service systemd/house-room-tls.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now house-room-tls.timer`. Run `sudo house-room-tls-sync` once before the first `docker compose up -d`.
 
-The script refuses a missing or empty source, a key that does not belong to the certificate, and a symlink in place of the target; it replaces the files atomically and sends Ergo a SIGHUP when they changed, which makes Ergo reread them without dropping anyone. A wildcard certificate for a domain you control, obtained with the DNS-01 challenge, works on a LAN with no port opened to the internet.
+The script refuses a missing or empty source, a key that does not belong to the certificate, and a symlink in place of the target; it replaces each file atomically (the two one after the other) and sends Ergo a SIGHUP when they changed, which makes Ergo reread them without dropping anyone. A wildcard certificate for a domain you control, obtained with the DNS-01 challenge, works on a LAN with no port opened to the internet.
 
 **Self-signed, for a test:** `mkdir -p ergo/tls && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=irc.example -addext subjectAltName=DNS:irc.example -keyout ergo/tls/privkey.pem -out ergo/tls/fullchain.pem`, then `chmod 644 ergo/tls/privkey.pem` so the container user can read it (test only). Human clients will ask to trust it; seats and the probe need `HOUSE_IRC_CA_FILE=ergo/tls/fullchain.pem`.
 

@@ -60,12 +60,19 @@ class Client:
                 self.outq.put(clean.encode("utf-8", "replace")[:510] + b"\r\n")
 
     def _flush(self, sock):
-        """Write queued lines; called only from the reading thread."""
-        while True:
-            try:
-                sock.sendall(self.outq.get_nowait())
-            except queue.Empty:
-                return
+        """Write queued lines; called only from the reading thread. Writes get the long timeout, so a slow
+        server (send buffer full, flood control) does not end the session."""
+        if self.outq.empty():
+            return
+        sock.settimeout(30)
+        try:
+            while True:
+                try:
+                    sock.sendall(self.outq.get_nowait())
+                except queue.Empty:
+                    return
+        finally:
+            sock.settimeout(1)
 
     def say(self, text, target=None):
         self.send(f"PRIVMSG {target or self.channel} :{text}")
