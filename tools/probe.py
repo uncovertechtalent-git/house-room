@@ -22,7 +22,7 @@ WANT = ["message-tags", "server-time", "batch", "echo-message", "draft/chathisto
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--host", default=os.environ.get("HOUSE_IRC_HOST", "127.0.0.1"))
-    p.add_argument("--port", type=int, default=int(os.environ.get("HOUSE_IRC_PORT", "6667")))
+    p.add_argument("--port", type=int, default=None, help="default HOUSE_IRC_PORT, else 6697 with --tls, 6667 without")
     p.add_argument("--nick", default="probe")
     p.add_argument("--channel", default="#house")
     p.add_argument("--say", action="append", default=[], help="line to send (repeatable)")
@@ -30,9 +30,17 @@ def main():
     p.add_argument("--wait", type=float, default=10.0, help="seconds to listen after the last line")
     p.add_argument("--history", type=int, default=0, help="ask for this many history lines at the end")
     p.add_argument("--bot", action="store_true", help="set user mode +B (marks the probe as a bot)")
+    p.add_argument("--tls", action=argparse.BooleanOptionalAction, default=os.environ.get("HOUSE_IRC_TLS") == "1",
+                   help="connect with TLS, verifying the certificate against the host name (default HOUSE_IRC_TLS)")
     a = p.parse_args()
+    if a.port is None:
+        a.port = int(os.environ.get("HOUSE_IRC_PORT") or (6697 if a.tls else 6667))
 
     s = socket.create_connection((a.host, a.port), timeout=10)
+    if a.tls:
+        import ssl
+        s = ssl.create_default_context(cafile=os.environ.get("HOUSE_IRC_CA_FILE") or None).wrap_socket(s, server_hostname=a.host)
+        print(f"TLS {s.version()}, certificate names {[v for k, v in s.getpeercert().get('subjectAltName', ()) if k == 'DNS']}")
     s.settimeout(0.5)
     buf = b""
 

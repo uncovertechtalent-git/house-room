@@ -26,7 +26,9 @@
         <key>HOUSE_IRC_HOST</key>
         <string>__IRC_HOST__</string>
         <key>HOUSE_IRC_PORT</key>
-        <string>__IRC_PORT__</string>
+        <string>6697</string>
+        <key>HOUSE_IRC_TLS</key>
+        <string>1</string>
         <key>HOUSE_NICK</key>
         <string>__NICK__</string>
         <key>HOUSE_CLAUDE_BIN</key>

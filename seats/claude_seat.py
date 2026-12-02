@@ -110,7 +110,7 @@ def main():
                     int(os.environ.get("HOUSE_CLAUDE_TIMEOUT", "60")), state_dir)
     claude.check_no_tools()
     seat = rails.Seat(nick, channel, claude.answer, os.environ.get("HOUSE_SEAT_NICKS", "").split(","), per_hour=60)
-    client = irc.Client(rails.env("HOUSE_IRC_HOST"), int(rails.env("HOUSE_IRC_PORT", "6667")), nick, channel, log=rails.log)
+    client = irc.Client(rails.env("HOUSE_IRC_HOST"), int(rails.env("HOUSE_IRC_PORT", irc.default_port())), nick, channel, log=rails.log)
     client.run(seat.handle)
 
 

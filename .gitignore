@@ -1,5 +1,8 @@
-__pycache__/
 *.pyc
 .env
+__pycache__/
 data/
+ergo/.env
+ergo/data/
+ergo/tls/
 log/
