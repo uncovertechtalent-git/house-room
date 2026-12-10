@@ -19,6 +19,18 @@ Names: `irc.lan.scoetzee.de` (Ergo, TLS 6697, plain 6668 on the host) and `loung
 
 The `house-comms` MCP was not retired: it posts to Discord by default. Its `irc` channel fails until the steps below are done.
 
+## DNS first (three places, all of them)
+
+Do this before the restore: the probe, The Lounge and the seats all reach the server by name.
+
+Add `<home-server-ip> irc.lan.scoetzee.de` and `<home-server-ip> lounge.lan.scoetzee.de` to:
+
+1. The primary Pi-hole, config key `dns.hosts`, through the API: read `GET /api/config/dns/hosts`, append, `PATCH /api/config` with `{"config":{"dns":{"hosts":[...]}}}`. On 2026-12-06 the API answered from the home server without a session; if it asks for one, `POST /api/auth` with the admin password first and send the returned `sid` header, then `DELETE /api/auth`. Never touch DHCP option 6, the Default network, the pihole VM or the firewalls.
+2. The standby Pi-hole: `sudo systemctl start pihole-sync.service` copies the primary's hosts.
+3. Headscale `/var/lib/headscale/extra-records.json` (AWS host, `ssh -i ~/.ssh/local ubuntu@hs.scoetzee.de`): append `{"name": "irc.lan.scoetzee.de", "type": "A", "value": "<home-server-tailnet-ip>"}` and the same for `lounge`. Edit in place so the file stays owned by `headscale`; headscale reloads it. Backups: `extra-records.json.bak-irc-retire-20261206` holds the 15-record state before removal.
+
+Check: `dig +short @<pihole> irc.lan.scoetzee.de` on both Pi-holes and `dig +short @100.100.100.100 irc.lan.scoetzee.de` on a tailnet node.
+
 ## Restore, on the home server
 
 Read `/ubuntu.log` first and add one log line per step.
@@ -49,6 +61,7 @@ Read `/ubuntu.log` first and add one log line per step.
    ```bash
    cd ~/services/house-room && docker compose up -d
    ss -ltn | grep -E ':(6668|6697)\b'
+   dig +short irc.lan.scoetzee.de   # must answer before the probe
    python3 ~/house-room/tools/probe.py --host irc.lan.scoetzee.de --tls --nick probe --say "back"
    ```
 4. The Lounge:
@@ -60,23 +73,13 @@ Read `/ubuntu.log` first and add one log line per step.
    cd ~/services/lan-proxy && docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile \
      && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
    ```
-5. Seats:
+5. Seats (after the probe in step 3 passed):
 
    ```bash
    mv ~/.config/house-room.retired-2026-12-06 ~/.config/house-room
    mv ~/.config/systemd/user.retired-2026-12-06/house-*.service ~/.config/systemd/user/
    systemctl --user daemon-reload && systemctl --user enable --now house-llm.service house-scribe.service
    ```
-
-## DNS (three places, all of them)
-
-Add `<home-server-ip> irc.lan.scoetzee.de` and `<home-server-ip> lounge.lan.scoetzee.de` to:
-
-1. The primary Pi-hole, config key `dns.hosts`, through the API: read `GET /api/config/dns/hosts`, append, `PATCH /api/config` with `{"config":{"dns":{"hosts":[...]}}}`. Never touch DHCP option 6, the Default network, the pihole VM or the firewalls.
-2. The standby Pi-hole: `sudo systemctl start pihole-sync.service` copies the primary's hosts.
-3. Headscale `/var/lib/headscale/extra-records.json` (AWS host, `ssh -i ~/.ssh/local ubuntu@hs.scoetzee.de`): append `{"name": "irc.lan.scoetzee.de", "type": "A", "value": "<home-server-tailnet-ip>"}` and the same for `lounge`. Edit in place so the file stays owned by `headscale`; headscale reloads it. Backups: `extra-records.json.bak-irc-retire-20261206` holds the 15-record state before removal.
-
-Check: `dig +short @<pihole> irc.lan.scoetzee.de` on both Pi-holes and `dig +short @100.100.100.100 irc.lan.scoetzee.de` on a tailnet node.
 
 ## Restore, on the Mac
 
