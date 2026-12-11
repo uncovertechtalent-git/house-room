@@ -1,0 +1,7 @@
+# The Lounge, the house room's web IRC client: loopback port 9000 on this machine.
+# Compose project ~/services/thelounge. WebSockets pass through reverse_proxy as is.
+# Install as ~/services/lan-proxy/sites/lounge.caddy.
+@lounge host lounge.{$LAN_DOMAIN}
+handle @lounge {
+	reverse_proxy 127.0.0.1:9000
+}
