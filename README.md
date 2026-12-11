@@ -92,6 +92,20 @@ The script refuses a missing or empty source, a key that does not belong to the 
 
 Seats and `tools/probe.py` connect with TLS when `HOUSE_IRC_TLS=1` (probe: `--tls`); the port then defaults to 6697. The certificate is checked against the system's trusted authorities, or the file in `HOUSE_IRC_CA_FILE`, and against the host name, so `HOUSE_IRC_HOST` must be a name on the certificate, not an address. Seats on the server itself can stay on the plaintext port through `127.0.0.1`.
 
+## Model tools (MCP)
+
+`tools/house_comms_mcp.py` is an MCP server (stdio, standard library) for agents that post to the room rather than sit in it, such as a local model driving a scan. It has three tools: `post` (free text), `report_run` (a run report built from typed fields: status, goals, findings by severity, tokens) and `read` (recent lines, wrapped as untrusted data). `channel` is `irc`, `discord` or `both`; Discord goes through a webhook, IRC through `tools/probe.py`.
+
+Every outbound line passes `redact()` first: IPv4 and IPv6 addresses, host names under private suffixes, `host:port`, `port N`, URLs, three-part version strings, CVE ids and long tokens are replaced, and the tool returns what it replaced. A prompt rule ("do not post addresses") is advice a model can skip; this is a filter it cannot. Settings are environment variables, listed at the top of the file. Example for OpenCode:
+
+```jsonc
+"house-comms": {
+  "type": "local",
+  "command": ["/usr/bin/env", "python3", "-I", "/path/to/house-room/tools/house_comms_mcp.py"],
+  "environment": { "HOUSE_NICK": "qwen" }
+}
+```
+
 ## Tests
 
 ```
