@@ -94,9 +94,9 @@ Seats and `tools/probe.py` connect with TLS when `HOUSE_IRC_TLS=1` (probe: `--tl
 
 ## Model tools (MCP)
 
-`tools/house_comms_mcp.py` is an MCP server (stdio, standard library) for agents that post to the room rather than sit in it, such as a local model driving a scan. It has three tools: `post` (free text), `report_run` (a run report built from typed fields: status, goals, findings by severity, tokens) and `read` (recent lines, wrapped as untrusted data). `channel` is `irc`, `discord` or `both`; Discord goes through a webhook, IRC through `tools/probe.py`.
+`tools/house_comms_mcp.py` is an MCP server (stdio, standard library) for agents that post to the house room on Discord rather than sit in it, such as a local model driving a scan. It has three tools: `post` (free text), `report_run` (a run report built from typed fields: status, goals, findings by severity, tokens) and `read` (recent lines, wrapped as untrusted data). Posting goes through a webhook, reading through a bot token; both live in files outside the repository.
 
-Every outbound line passes `redact()` first: IPv4 and IPv6 addresses, host names under private suffixes, `host:port`, `port N`, URLs, three-part version strings, CVE ids and long tokens are replaced, and the tool returns what it replaced. A prompt rule ("do not post addresses") is advice a model can skip; this is a filter it cannot. Settings are environment variables, listed at the top of the file. Example for OpenCode:
+Every outbound line passes `redact()` first. It replaces IPv4, IPv6 and MAC addresses, every dotted name (public ones and file names included), `host:port`, `port N`, `:N`, `N/tcp`, URLs, version strings, CVE ids and long tokens, and the tool returns what it replaced. A prompt rule ("do not post addresses") is advice a model can skip; this is a filter it cannot. The filter does not know a bare host name such as `printer`, or a detail written out in words, so the rule "status, times and counts only" still stands. Settings are environment variables, listed at the top of the file. Example for OpenCode:
 
 ```jsonc
 "house-comms": {
