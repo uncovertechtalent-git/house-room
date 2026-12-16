@@ -1,0 +1,29 @@
+# The Lounge: self-hosted web IRC client for the house room (irc.lan.scoetzee.de:6697, TLS).
+# Web UI on loopback only, served by the lan-proxy Caddy as lounge.lan.scoetzee.de.
+# Users are added by hand: docker exec -it thelounge thelounge add <name>
+# Copy to ~/services/thelounge/docker-compose.yml. Replace the two dns entries with the house Pi-holes.
+name: thelounge
+
+services:
+  thelounge:
+    image: thelounge/thelounge:4.5.2
+    container_name: thelounge
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - ./data:/var/opt/thelounge
+    # LAN names (irc.lan.scoetzee.de) come from the house Pi-holes; Docker's default upstream does not know them.
+    dns:
+      - <pihole-primary-ip>
+      - <pihole-standby-ip>
+    mem_limit: 512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
