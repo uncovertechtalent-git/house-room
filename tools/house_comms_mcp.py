@@ -34,15 +34,20 @@ SEVERITIES = ("critical", "high", "medium", "low", "info")
 I = re.I
 _UNIT = r"(?:\s?(?:%|h|hrs?|hours?|m|min|minutes?|s|sec|seconds?|ms|days?|[kmgt]i?b|[kmgt]b?|x|times|percent|points?|tok/s))(?![\w.])"
 REDACTIONS = [
-    ("cve", re.compile(r"CVE[-_ ]?\d{4}[-_ ]\d{4,}", I), "<cve>"),
+    ("cve", re.compile(r"CVE[-_ \u2010-\u2015]?\d{4}[-_ \u2010-\u2015]\d{4,}", I), "<cve>"),
     ("url", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", I), "<url>"),
     ("cve", re.compile(r"\bGHSA(?:-[0-9a-z]{4}){3}\b", I), "<cve>"),
-    ("secret", re.compile(r"\b(pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key)(\s*[:=]\s*)(?!\d[\d,.]*\b)\S+", I), r"\1\2<redacted>"),
+    ("secret", re.compile(r"\b(pass(?:word|wd|phrase)?|pwd|secret|(?:api|access|private)?[_-]?key)(\s*[:=]\s*)\S+", I), r"\1\2<redacted>"),
+    ("secret", re.compile(r"\b(token)(\s*[:=]\s*)(?!\d[\d,.]*\b)\S+", I), r"\1\2<redacted>"),     # "token: 12,500" is a count
+    ("secret", re.compile(r"\b(cred(?:ential)?s?|logins?|log in|defaults?|account|user)((?:\s+(?:is|was|are|with|as|of))?\s*[:=]?\s*)[\w.@-]+[:/][^\s,;]+", I),
+     r"\1\2<redacted>"),
+    ("secret", re.compile(r"\b(bearer)\s+\S+|\b(?:glpat-|gh[a-z]_|github_pat_|xox[a-z]-|sk-)[\w-]{8,}", I), "<redacted>"),
     ("secret", re.compile(r"\beyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?"), "<redacted>"),
     ("secret", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "<redacted>"),
     ("secret", re.compile(r"(?<![\w/+=-])(?=[\w/+=-]*\d)(?=[\w/+=-]*[a-z])[\w/+=-]{32,}", I), "<redacted>"),
     ("secret", re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "<redacted>"),
     ("ipv4", re.compile(r"\b\d{1,3}(?:\.(?:\d{1,3}|[x*])){3}(?![\w.]*\w\.\w)(?:/\d{1,2})?(?::\d{1,5})?", I), "<addr>"),
+    ("ipv4", re.compile(r"\b(?:ip-)?\d{1,3}(?:-\d{1,3}){3}\b", I), "<addr>"),
     ("mac", re.compile(r"\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b|\b(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}\b", I), "<addr>"),
     # IPv6 needs "::", a hex letter or all eight groups, so clock times like 12:07:03 stay.
     ("ipv6", re.compile(r"(?<![\w:])(?:(?=[0-9a-f:]*(?:::|[a-f]))(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}|(?:\d{1,4}:){7}\d{1,4})(?![\w:])", I),
@@ -55,7 +60,7 @@ REDACTIONS = [
     ("port", re.compile(r"(?<![\w:>]):\d{2,5}\b"), ":<n>"),
     # Every dotted name whose last part starts with a letter: private and public hosts, and file names with them.
     ("host", re.compile(r"\b[a-z0-9][\w-]*(?:\.[\w-]+)*\.[a-z][\w-]+\b", I), "<host>"),
-    ("version", re.compile(r"(?<![\d.])v?\d+\.\d+(?:\.\d+(?:[-+.]?\w[\w.]*)?|p\d+)(?!\w)", I), "<version>"),
+    ("version", re.compile(r"(?<![\d.])(?!(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.20\d\d\b)v?\d+\.\d+(?:\.\d+(?:[-+.]?\w[\w.]*)?|p\d+)(?!\w)", I), "<version>"),
     # Two parts: after a "v", or after a word ("OpenSSH 8.9", "nginx/1.18"), unless a unit follows ("took 3.5 h").
     ("version", re.compile(r"\bv\d+\.\d+\b", I), "<version>"),
     ("version", re.compile(r"(?:(?<=[a-z][ /_-])|(?<=[a-z]))\d+\.\d+(?![\w.]*\d)(?!" + _UNIT + ")", I), "<version>"),
@@ -73,9 +78,16 @@ def redact(text):
     return text, hits
 
 
+def short(line, limit=2000):
+    """Cut a long line at a space, so that no half address or token is left for the filter to miss."""
+    if len(line) <= limit:
+        return line
+    return (line[:limit].rsplit(None, 1)[0] if re.search(r"\s", line[:limit].strip()) else "") + " <cut>"
+
+
 def clean_lines(text):
     lines = [l.replace("\r", " ").replace("\0", " ").rstrip() for l in text.splitlines()]
-    return [l for l in lines if l.strip()]
+    return [short(l) for l in lines if l.strip()]
 
 
 # ---- channels -------------------------------------------------------------
@@ -102,7 +114,7 @@ def post_discord(lines):
             urllib.request.urlopen(req, timeout=20).read()
         except Exception as e:
             code = getattr(e, "code", None)
-            if n == 0 and code:
+            if n == 0 and code and code < 500:
                 raise RuntimeError(f"Discord refused the message (HTTP {code}); nothing was posted")
             # A retry would post the first part twice, so this is an outcome and no error.
             return f"{n} of {len(chunks)} messages for certain, then {type(e).__name__}; do not send it again, use read to check"
@@ -176,7 +188,7 @@ def tool_report_run(a):
         raise ValueError("run is missing")
     head = f"Run {run}" + (f" (task {task})" if task else "") + f": {status}"
     # Filter first, cut after: a cut address no longer looks like one.
-    reason, why = redact(" ".join(str(a.get("reason", "")).split()))
+    reason, why = redact(short(" ".join(str(a.get("reason", "")).split())))
     reason = reason[:120]
     lines = [head + (f", {reason}" if reason else "")]
     gm, gt = _int(a, "goals_met"), _int(a, "goals_total")
@@ -195,7 +207,7 @@ def tool_report_run(a):
         if not 0 <= float(hrs) < 10000:     # also refuses nan and inf
             raise ValueError("hours out of range")
         lines.append(f"Hours: {float(hrs):.1f}")
-    note, hits = redact(" ".join(str(a.get("note", "")).split()))
+    note, hits = redact(short(" ".join(str(a.get("note", "")).split())))
     note = note[:300]
     for k, v in why.items():
         hits[k] = hits.get(k, 0) + v
@@ -260,7 +272,7 @@ def handle(req):
         reply(mid, {"tools": [{"name": k, "description": d, "inputSchema": s} for k, (_, d, s) in TOOLS.items()]})
     elif method == "tools/call":
         name = params.get("name")
-        if name not in TOOLS:
+        if not isinstance(name, str) or name not in TOOLS:
             reply(mid, error={"code": -32602, "message": f"unknown tool {name}"})
             return
         try:
@@ -279,8 +291,10 @@ def main():
             continue
         try:
             handle(json.loads(line))
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             reply(None, error={"code": -32700, "message": "parse error"})
+        except Exception as e:  # one bad request must not end the server
+            reply(None, error={"code": -32603, "message": f"internal error: {type(e).__name__}"})
 
 
 if __name__ == "__main__":

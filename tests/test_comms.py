@@ -43,6 +43,14 @@ class Redact(unittest.TestCase):
                 ("198.51.100.x sweep, then .7 and .12", "<addr> sweep, then <addr> and <addr>"),
                 ("port: 22, port=22, ports 80-443", "port <n>, port <n>, ports <n>"),
                 ("tcp/22", "tcp/<n>"),
+                ("password: 1234, passwd: 0000", "password: <redacted> passwd: <redacted>"),
+                ("creds admin:admin on printer, login root/root worked", "creds <redacted> on printer, login <redacted> worked"),
+                ("default admin:admin", "default <redacted>"),
+                ("glpat-abcdefghij1234567890", "<redacted>"),
+                ("Authorization: Bearer abcdefghijklmnop", "Authorization: <redacted>"),
+                ("key: s3cr3t", "key: <redacted>"),
+                ("CVE-2024\u201312345", "<cve>"),
+                ("ip-10-0-0-5 and 198-51-100-7", "<addr> and <addr>"),
                 ("GHSA-abcd-1234-wxyz", "<cve>"),
                 ("password=hunter2 and API_KEY: abc", "password=<redacted> and API_KEY: <redacted>"),
                 ("host.lan1", "<host>"),
@@ -58,7 +66,8 @@ class Redact(unittest.TestCase):
     def test_kept(self):
         for text in ("UTC start: 2026-12-04T22:03:12Z", "time 12:07:03 and 22:03", "Tokens: 12,500,000 in / 90,000 out",
                      "Run 10: 8/8 goals, 12.5M in, 3h55m", "ratio 3:2:1", "Findings: 19 (5 high / 12 medium)", "Hours: 3.9",
-                     "took 3.5 h, then 1.2 GB", "used 99.5 % at 20:15", "started at 08:00 and ended 10:30", "goals 7/7", "token: 12,500"):
+                     "took 3.5 h, then 1.2 GB", "used 99.5 % at 20:15", "started at 08:00 and ended 10:30", "goals 7/7", "token: 12,500", "since 16.12.2026",
+                     "user time 12:07", "login worked", "default model loaded"):
             self.assertEqual(redact(text), (text, {}))
 
 
@@ -119,8 +128,10 @@ class Discord(unittest.TestCase):
                 raise error
             return io.BytesIO()
         refused = urllib.error.HTTPError("https://example.org", 429, "slow down", {}, io.BytesIO())
+        gateway = urllib.error.HTTPError("https://example.org", 504, "late", {}, io.BytesIO())
         self.addCleanup(refused.close)
-        for fail_at, error, want in ((2, refused, "1 of 2"), (1, TimeoutError(), "0 of 2"), (1, refused, None)):
+        self.addCleanup(gateway.close)
+        for fail_at, error, want in ((2, refused, "1 of 2"), (1, TimeoutError(), "0 of 2"), (1, gateway, "0 of 2"), (1, refused, None)):
             calls.clear()
             with mock.patch.object(hc, "_webhook", lambda: {"url": "https://example.org/x"}), mock.patch.object(hc.time, "sleep"), \
                     mock.patch.object(hc.urllib.request, "urlopen", urlopen):
@@ -153,12 +164,19 @@ class Protocol(unittest.TestCase):
         self.assertEqual(self.ask(id=4, method="nope")["error"]["code"], -32601)
         self.assertIsNone(self.ask(method="notifications/initialized"))
 
+    def test_long_lines_are_fast_and_leave_no_half_address(self):
+        start = hc.time.monotonic()
+        out = [redact(l)[0] for l in hc.clean_lines("\n".join(["1.1.1a." * 4000] * 30))]
+        self.assertLess(hc.time.monotonic() - start, 5)
+        self.assertEqual(out, [" <cut>"] * 30)
+        self.assertNotIn("198", redact(hc.clean_lines("x " * 994 + "198.51.100.23 y" * 9)[0])[0])
+
     def test_odd_input_does_not_stop_the_server(self):
-        lines = '[1]\nnot json\n{"id":1,"method":"ping","params":[1]}\n{"id":2,"method":"tools/call","params":{"name":"post","arguments":[1]}}\n{"id":3,"method":"ping"}\n'
+        lines = '[1]\nnot json\n{"id":1,"method":"ping","params":[1]}\n{"id":2,"method":"tools/call","params":{"name":"post","arguments":[1]}}\n' + "[" * 100000 + '\n{"id":4,"method":"tools/call","params":{"name":["post"]}}\n{"id":3,"method":"ping"}\n'
         with mock.patch("sys.stdin", io.StringIO(lines)), mock.patch("sys.stdout", io.StringIO()) as out:
             hc.main()
         got = [json.loads(l) for l in out.getvalue().splitlines()]
-        self.assertEqual([g.get("error", {}).get("code") for g in got], [-32600, -32700, -32602, -32602, None])
+        self.assertEqual([g.get("error", {}).get("code") for g in got], [-32600, -32700, -32602, -32602, -32700, -32602, None])
 
 
 if __name__ == "__main__":
