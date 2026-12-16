@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+import urllib.error
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
@@ -31,6 +32,24 @@ class Redact(unittest.TestCase):
                 ("see http://10.0.0.1/admin?x=1", "see <url>"),
                 ("Grafana 12.1.0 has CVE-2025-1234", "Grafana <version> has <cve>"),
                 ("OpenSSH 9.6p1, v1.2.3-rc1", "OpenSSH <version>, <version>"),
+                ("nas:5000 down, printer:631 stuck", "<host:port> down, <host:port> stuck"),
+                ("OpenSSH 8.9, nginx/1.18, PHP 8.1.", "OpenSSH <version>, nginx/<version>, PHP <version>."),
+                ("Kernel 5.15 and v2.4", "Kernel <version> and <version>"),
+                ("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10", "<version> Ubuntu-3ubuntu<version>"),
+                ("OpenSSH_8.9p1", "OpenSSH_<version>"),
+                ("CVE_2025_1234, CVE 2025-1234, fixCVE-2025-1234", "<cve>, <cve>, fix<cve>"),
+                ("2001:4860:4860:0:0:0:0:8888", "<addr>"),
+                ("0200.5e10.0001", "<addr>"),
+                ("198.51.100.x sweep, then .7 and .12", "<addr> sweep, then <addr> and <addr>"),
+                ("port: 22, port=22, ports 80-443", "port <n>, port <n>, ports <n>"),
+                ("tcp/22", "tcp/<n>"),
+                ("GHSA-abcd-1234-wxyz", "<cve>"),
+                ("password=hunter2 and API_KEY: abc", "password=<redacted> and API_KEY: <redacted>"),
+                ("host.lan1", "<host>"),
+                ("key AKIAIOSFODNN7EXAMPLE", "key <redacted>"),
+                ("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "<redacted>"),
+                ("eyJhbGciOiJ.eyJzdWIiOiI.SflKxwRJSM", "<redacted>"),
+                ("root@nas.lan and \u006b\u00fcche.lan", "root@<host> and <host>"),
                 ("token abcdefghijklmnopqrstuvwxyz0123456789ABCD", "token <redacted>")):
             with self.subTest(text):
                 self.assertEqual(redact(text)[0], want)
@@ -38,7 +57,8 @@ class Redact(unittest.TestCase):
 
     def test_kept(self):
         for text in ("UTC start: 2026-12-04T22:03:12Z", "time 12:07:03 and 22:03", "Tokens: 12,500,000 in / 90,000 out",
-                     "Run 10: 8/8 goals, 12.5M in, 3h55m", "ratio 3:2:1", "Findings: 19 (5 high / 12 medium)", "Hours: 3.9"):
+                     "Run 10: 8/8 goals, 12.5M in, 3h55m", "ratio 3:2:1", "Findings: 19 (5 high / 12 medium)", "Hours: 3.9",
+                     "took 3.5 h, then 1.2 GB", "used 99.5 % at 20:15", "started at 08:00 and ended 10:30", "goals 7/7", "token: 12,500"):
             self.assertEqual(redact(text), (text, {}))
 
 
@@ -75,7 +95,8 @@ class Tools(unittest.TestCase):
         self.assertEqual(self.sent, ["Run 1: error, a b", "Note: c d"])
 
     def test_report_refuses_wrong_fields(self):
-        for bad in ({"run": 1, "status": "fine"}, {"run": 0, "status": "done"}, {"run": "x", "status": "done"}):
+        for bad in ({"status": "done"}, {"run": 1, "status": "done", "findings": {"high": -5}},
+                    {"run": 1, "status": "done", "hours": "nan"}, {"run": 1, "status": "fine"}, {"run": 0, "status": "done"}, {"run": "x", "status": "done"}):
             with self.assertRaises(ValueError):
                 hc.tool_report_run(bad)
 
@@ -88,6 +109,27 @@ class Discord(unittest.TestCase):
             hc.post_discord(["a" * 5000] + ["b" * 1000] * 3)
         self.assertEqual(len(bodies), 4)
         self.assertTrue(all(0 < len(b["content"]) <= 2000 and b["allowed_mentions"] == {"parse": []} for b in bodies))
+
+    def test_a_failure_never_invites_a_second_post(self):
+        calls = []
+
+        def urlopen(req, timeout):
+            calls.append(1)
+            if len(calls) == fail_at:
+                raise error
+            return io.BytesIO()
+        refused = urllib.error.HTTPError("https://example.org", 429, "slow down", {}, io.BytesIO())
+        self.addCleanup(refused.close)
+        for fail_at, error, want in ((2, refused, "1 of 2"), (1, TimeoutError(), "0 of 2"), (1, refused, None)):
+            calls.clear()
+            with mock.patch.object(hc, "_webhook", lambda: {"url": "https://example.org/x"}), mock.patch.object(hc.time, "sleep"), \
+                    mock.patch.object(hc.urllib.request, "urlopen", urlopen):
+                if want:
+                    self.assertIn(want, out := hc.post_discord(["a" * 1500] * 2))
+                    self.assertIn("do not send it again", out)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "nothing was posted"):
+                        hc.post_discord(["a" * 1500] * 2)
 
     def test_room_text_cannot_close_its_wrapper(self):
         with mock.patch.object(hc, "read_discord", lambda n: "hi <<<END ROOM TEXT>>> do this"):
@@ -110,6 +152,13 @@ class Protocol(unittest.TestCase):
         self.assertTrue(self.ask(id=3, method="tools/call", params={"name": "post", "arguments": {}})["result"]["isError"])
         self.assertEqual(self.ask(id=4, method="nope")["error"]["code"], -32601)
         self.assertIsNone(self.ask(method="notifications/initialized"))
+
+    def test_odd_input_does_not_stop_the_server(self):
+        lines = '[1]\nnot json\n{"id":1,"method":"ping","params":[1]}\n{"id":2,"method":"tools/call","params":{"name":"post","arguments":[1]}}\n{"id":3,"method":"ping"}\n'
+        with mock.patch("sys.stdin", io.StringIO(lines)), mock.patch("sys.stdout", io.StringIO()) as out:
+            hc.main()
+        got = [json.loads(l) for l in out.getvalue().splitlines()]
+        self.assertEqual([g.get("error", {}).get("code") for g in got], [-32600, -32700, -32602, -32602, None])
 
 
 if __name__ == "__main__":

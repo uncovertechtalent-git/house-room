@@ -3,11 +3,12 @@
 
 Why a tool and not a prompt rule: a model told "never post addresses or versions" still does. Here the rule is
 code. Every outbound text passes redact() before it leaves, whatever the model wrote, and run reports are built
-from typed fields, so there is no free text to carry finding detail. The filter errs on the side of removing:
-every dotted name goes, public ones and file names included. It cannot know a bare host name such as "printer".
+from typed fields; their only free text, reason and note, is filtered the same way. The filter errs on the side of
+removing: every dotted name goes, public ones and file names included. It cannot know a bare host name such as
+"printer", a bare number that is a port, or a detail written out in words.
 
 Tools
-  post(text)         at most 30 lines; returns what was redacted
+  post(text)         at most 30 lines; returns which kinds were redacted
   read(n)            recent room lines, wrapped as untrusted data
   report_run(...)    a fixed-shape run report (status, goals, findings by severity, tokens)
 
@@ -29,23 +30,36 @@ NICK = os.environ.get("HOUSE_NICK", "qwen")
 MAX_LINES = 30
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 
-# Order matters: host:port before bare host, address with port before bare address.
+# Order matters: the longer form comes before the part of it. The rules would rather remove too much.
+I = re.I
+_UNIT = r"(?:\s?(?:%|h|hrs?|hours?|m|min|minutes?|s|sec|seconds?|ms|days?|[kmgt]i?b|[kmgt]b?|x|times|percent|points?|tok/s))(?![\w.])"
 REDACTIONS = [
-    ("cve", re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I), "<cve>"),
-    ("url", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", re.I), "<url>"),
-    ("ipv4", re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?(?::\d{1,5})?\b"), "<addr>"),
-    # IPv6 needs "::" or a hex letter, so clock times like 12:07:03 stay.
-    ("ipv6", re.compile(r"(?<![\w:])(?=[0-9a-f:]*(?:::|[a-f]))(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I),
-     "<addr>"),
-    ("mac", re.compile(r"\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.I), "<addr>"),
-    ("host_port", re.compile(r"\b(?:localhost|[a-z][\w-]*(?:\.[\w-]+)*\.[a-z]{2,}):\d{1,5}\b", re.I), "<host:port>"),
-    ("port", re.compile(r"\b(ports?)\s+\d{1,5}(?:\s*(?:,|and|/)\s*\d{1,5})*\b", re.I), r"\1 <n>"),
-    ("port", re.compile(r"\b\d{1,5}/(tcp|udp)\b", re.I), r"<n>/\1"),
-    ("port", re.compile(r"(?<![\w:>]):\d{2,5}\b"), ":<n>"),
-    # Every dotted name that ends in letters: private and public hosts, and file names with them.
-    ("host", re.compile(r"\b[a-z0-9][\w-]*(?:\.[\w-]+)*\.[a-z]{2,}\b", re.I), "<host>"),
-    ("version", re.compile(r"\bv?\d+\.\d+(?:\.\d+(?:[-+.]?\w[\w.]*)?|p\d+)\b", re.I), "<version>"),
+    ("cve", re.compile(r"CVE[-_ ]?\d{4}[-_ ]\d{4,}", I), "<cve>"),
+    ("url", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", I), "<url>"),
+    ("cve", re.compile(r"\bGHSA(?:-[0-9a-z]{4}){3}\b", I), "<cve>"),
+    ("secret", re.compile(r"\b(pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key)(\s*[:=]\s*)(?!\d[\d,.]*\b)\S+", I), r"\1\2<redacted>"),
+    ("secret", re.compile(r"\beyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?"), "<redacted>"),
+    ("secret", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "<redacted>"),
+    ("secret", re.compile(r"(?<![\w/+=-])(?=[\w/+=-]*\d)(?=[\w/+=-]*[a-z])[\w/+=-]{32,}", I), "<redacted>"),
     ("secret", re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "<redacted>"),
+    ("ipv4", re.compile(r"\b\d{1,3}(?:\.(?:\d{1,3}|[x*])){3}(?![\w.]*\w\.\w)(?:/\d{1,2})?(?::\d{1,5})?", I), "<addr>"),
+    ("mac", re.compile(r"\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b|\b(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}\b", I), "<addr>"),
+    # IPv6 needs "::", a hex letter or all eight groups, so clock times like 12:07:03 stay.
+    ("ipv6", re.compile(r"(?<![\w:])(?:(?=[0-9a-f:]*(?:::|[a-f]))(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}|(?:\d{1,4}:){7}\d{1,4})(?![\w:])", I),
+     "<addr>"),
+    ("version", re.compile(r"\bSSH-\d\.\d+-\S+", I), "<version>"),
+    ("host_port", re.compile(r"\b(?:[a-z0-9][\w-]*(?:\.[\w-]+)*\.[a-z][\w-]+|[a-z][\w-]*):\d{2,5}\b(?!:)", I), "<host:port>"),
+    ("port", re.compile(r"\b(ports?)\s*[:=#]?\s*\d{1,5}(?:\s*(?:,|and|/|-|to)\s*\d{1,5})*\b", I), r"\1 <n>"),
+    ("port", re.compile(r"\b\d{1,5}/(tcp|udp)\b", I), r"<n>/\1"),
+    ("port", re.compile(r"\b(tcp|udp)[/ :]\d{1,5}\b", I), r"\1/<n>"),
+    ("port", re.compile(r"(?<![\w:>]):\d{2,5}\b"), ":<n>"),
+    # Every dotted name whose last part starts with a letter: private and public hosts, and file names with them.
+    ("host", re.compile(r"\b[a-z0-9][\w-]*(?:\.[\w-]+)*\.[a-z][\w-]+\b", I), "<host>"),
+    ("version", re.compile(r"(?<![\d.])v?\d+\.\d+(?:\.\d+(?:[-+.]?\w[\w.]*)?|p\d+)(?!\w)", I), "<version>"),
+    # Two parts: after a "v", or after a word ("OpenSSH 8.9", "nginx/1.18"), unless a unit follows ("took 3.5 h").
+    ("version", re.compile(r"\bv\d+\.\d+\b", I), "<version>"),
+    ("version", re.compile(r"(?:(?<=[a-z][ /_-])|(?<=[a-z]))\d+\.\d+(?![\w.]*\d)(?!" + _UNIT + ")", I), "<version>"),
+    ("addr", re.compile(r"(?<![\w.])\.\d{1,3}\b(?!\s?%)"), "<addr>"),
 ]
 
 
@@ -81,10 +95,17 @@ def post_discord(lines):
             cur = ""
         cur += line + "\n"
     chunks.append(cur)
-    for c in chunks:
+    for n, c in enumerate(chunks):
         body = json.dumps({"content": c, "username": NICK, "allowed_mentions": {"parse": []}}).encode()
         req = urllib.request.Request(url, body, {"Content-Type": "application/json", "User-Agent": "house-comms"})
-        urllib.request.urlopen(req, timeout=20).read()
+        try:
+            urllib.request.urlopen(req, timeout=20).read()
+        except Exception as e:
+            code = getattr(e, "code", None)
+            if n == 0 and code:
+                raise RuntimeError(f"Discord refused the message (HTTP {code}); nothing was posted")
+            # A retry would post the first part twice, so this is an outcome and no error.
+            return f"{n} of {len(chunks)} messages for certain, then {type(e).__name__}; do not send it again, use read to check"
         time.sleep(1)
     return len(lines)
 
@@ -151,6 +172,8 @@ def tool_report_run(a):
     if status not in ("started", "running", "done", "timeout", "stopped", "error"):
         raise ValueError("status must be started, running, done, timeout, stopped or error")
     run, task = _int(a, "run", 1, 100000), _int(a, "task_id", 1, 10**9)
+    if run is None:
+        raise ValueError("run is missing")
     head = f"Run {run}" + (f" (task {task})" if task else "") + f": {status}"
     # Filter first, cut after: a cut address no longer looks like one.
     reason, why = redact(" ".join(str(a.get("reason", "")).split()))
@@ -161,7 +184,7 @@ def tool_report_run(a):
         lines.append(f"Goals met: {gm or 0} of {gt}")
     f = a.get("findings") or {}
     if f:
-        counts = {s: int(f.get(s, 0)) for s in SEVERITIES}
+        counts = {s: _int(f, s) or 0 for s in SEVERITIES}
         total = sum(counts.values())
         lines.append(f"Findings: {total} (" + " / ".join(f"{v} {k}" for k, v in counts.items() if v) + ")")
     ti, to = _int(a, "tokens_in"), _int(a, "tokens_out")
@@ -169,6 +192,8 @@ def tool_report_run(a):
         lines.append(f"Tokens: {ti or 0:,} in / {to or 0:,} out")
     hrs = a.get("hours")
     if hrs is not None:
+        if not 0 <= float(hrs) < 10000:     # also refuses nan and inf
+            raise ValueError("hours out of range")
         lines.append(f"Hours: {float(hrs):.1f}")
     note, hits = redact(" ".join(str(a.get("note", "")).split()))
     note = note[:300]
@@ -215,7 +240,14 @@ def reply(mid, result=None, error=None):
 
 
 def handle(req):
+    if not isinstance(req, dict):
+        reply(None, error={"code": -32600, "message": "want one JSON-RPC object per line"})
+        return
     method, mid, params = req.get("method"), req.get("id"), req.get("params") or {}
+    if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+        if mid is not None:
+            reply(mid, error={"code": -32602, "message": "params and arguments must be objects"})
+        return
     if mid is None:
         return  # notification
     if method == "initialize":
