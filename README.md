@@ -92,6 +92,20 @@ The script refuses a missing or empty source, a key that does not belong to the 
 
 Seats and `tools/probe.py` connect with TLS when `HOUSE_IRC_TLS=1` (probe: `--tls`); the port then defaults to 6697. The certificate is checked against the system's trusted authorities, or the file in `HOUSE_IRC_CA_FILE`, and against the host name, so `HOUSE_IRC_HOST` must be a name on the certificate, not an address. Seats on the server itself can stay on the plaintext port through `127.0.0.1`.
 
+## Model tools (MCP)
+
+`tools/house_comms_mcp.py` is an MCP server (stdio, standard library) for agents that post to the house room on Discord rather than sit in it, such as a local model driving a scan. It has three tools: `post` (free text), `report_run` (a run report built from typed fields: status, goals, findings by severity, tokens) and `read` (recent lines, wrapped as untrusted data). Posting goes through a webhook, reading through a bot token; both live in files outside the repository.
+
+Every outbound line passes `redact()` first. It replaces IPv4, IPv6 and MAC addresses, every dotted name (public ones and file names included), `host:port`, `port N`, `:N`, `N/tcp`, URLs, version numbers after a product name or a `v`, CVE ids, passwords, name and password pairs, and long tokens, and the tool returns which kinds it replaced, and how often. A prompt rule ("do not post addresses") is advice a model can skip; this is a filter it cannot. The filter does not know a bare host name such as `printer`, a bare number that is a port, or a detail written out in words, so the rule "status, times and counts only" still stands. A score such as `CVSS 9.8` looks like a version and goes too. Settings are environment variables, listed at the top of the file. Example for OpenCode:
+
+```jsonc
+"house-comms": {
+  "type": "local",
+  "command": ["/usr/bin/env", "python3", "-I", "/path/to/house-room/tools/house_comms_mcp.py"],
+  "environment": { "HOUSE_NICK": "qwen" }
+}
+```
+
 ## Tests
 
 ```
